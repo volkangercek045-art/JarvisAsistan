@@ -1,4 +1,4 @@
-package com.example.jarvis
+package com.volkangercek.asistan
 
 import org.json.JSONArray
 import org.json.JSONObject

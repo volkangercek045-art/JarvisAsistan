@@ -1,4 +1,4 @@
-package com.example.jarvis
+package com.volkangercek.asistan
 
 import android.Manifest
 import android.app.Activity
@@ -16,14 +16,19 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.view.Gravity
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 import kotlin.concurrent.thread
+import org.json.JSONObject
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
@@ -86,13 +91,24 @@ class MainActivity : Activity() {
             text = "API anahtarı"
             setOnClickListener { askForKey() }
         }
+        val report = Button(this).apply {
+            text = "Cevabı bildir"
+            setOnClickListener { reportAnswer() }
+        }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.rgb(10, 14, 26))
             setPadding(pad, pad, pad, pad)
+            // Android 15+ uygulamayı sistem çubuklarının altına çizer
+            if (android.os.Build.VERSION.SDK_INT >= 30) setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                view.setPadding(pad + bars.left, pad + bars.top, pad + bars.right, pad + bars.bottom)
+                insets
+            }
             addView(status)
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(talk, LinearLayout.LayoutParams(-1, pad * 4))
+            addView(report, LinearLayout.LayoutParams(-1, -2))
             addView(settings, LinearLayout.LayoutParams(-1, -2))
         })
     }
@@ -113,9 +129,66 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun reportAnswer() {
+        val answer = history.lastOrNull { it.role == "assistant" }?.text
+        if (answer == null) return toast("Bildirilecek cevap yok")
+        if (BuildConfig.REPORT_URL.isEmpty()) return toast("Bildirim adresi ayarlanmamış")
+        if (active) stopTalking("Hazır")
+        val note = EditText(this).apply { hint = "Sorun nedir? (isteğe bağlı)" }
+        AlertDialog.Builder(this)
+            .setTitle("Cevabı bildir")
+            .setMessage("Son cevap ve notunuz geliştiriciye gönderilecek:\n\n$answer")
+            .setView(note)
+            .setPositiveButton("Gönder") { _, _ -> sendReport(answer, note.text.toString().trim()) }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
+    private fun sendReport(answer: String, note: String) {
+        val body = JSONObject().put("answer", answer).put("note", note).toString()
+        thread {
+            val sent = runCatching {
+                val conn = URL(BuildConfig.REPORT_URL).openConnection() as HttpURLConnection
+                try {
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = 15_000
+                    conn.readTimeout = 30_000
+                    conn.doOutput = true
+                    conn.setRequestProperty("content-type", "application/json")
+                    conn.setRequestProperty("accept", "application/json")
+                    conn.outputStream.use { it.write(body.toByteArray()) }
+                    conn.responseCode in 200..399
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrDefault(false)
+            runOnUiThread { toast(if (sent) "Bildiriminiz gönderildi" else "Gönderilemedi, tekrar deneyin") }
+        }
+    }
+
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+    /** Mikrofon izninden önce verinin nereye gittiğini açıklar ve onay alır. */
+    private fun askConsent() {
+        AlertDialog.Builder(this)
+            .setTitle("Verileriniz")
+            .setMessage(
+                "Konuşmanız telefonunuzun konuşma tanıma servisiyle yazıya çevrilir. " +
+                "\"Hey Jarvis\" sonrasında söyledikleriniz ve sohbet geçmişi, cevap üretmek için " +
+                "Anthropic'e (Claude API) gönderilir."
+            )
+            .setPositiveButton("Kabul ediyorum") { _, _ ->
+                prefs.edit().putBoolean("consent", true).apply()
+                startTalking()
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
     private fun startTalking() {
         when {
             apiKey.isEmpty() -> askForKey()
+            !prefs.getBoolean("consent", false) -> askConsent()
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             !SpeechRecognizer.isRecognitionAvailable(this) ->
