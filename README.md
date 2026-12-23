@@ -8,6 +8,6 @@ Türkçe sesli yapay zeka asistanı (Android 8+).
 
 ## İlk kullanım
 1. console.anthropic.com adresinden API anahtarı alın (kullanım ücretlidir).
-2. Uygulamaya girin, "Konuş"a dokunun, mikrofon izni verin.
+2. Uygulamaya girin, "Başlat"a dokunun, mikrofon izni verin, "Hey Jarvis" deyin.
 
 Anahtar yalnızca telefonda saklanır. APK'yı anahtarınız girili halde başkasına vermeyin.

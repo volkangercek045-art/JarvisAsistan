@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -32,6 +34,9 @@ class MainActivity : Activity() {
     private var recognizer: SpeechRecognizer? = null
     private var ttsReady = false
     private var active = false
+    private var awake = false // false: yalnızca "Hey Jarvis" bekleniyor
+    private val handler = Handler(Looper.getMainLooper())
+    private val wakeWord = Regex("(jarvis|jarviz|carvis|carviz|çarvis|çarviz|jervis|cervis)", RegexOption.IGNORE_CASE)
     private var session = 0 // Durdurulan konuşmanın geç gelen cevaplarını yok saymak için
     private val history = mutableListOf<Message>()
     private val prefs by lazy { getSharedPreferences("jarvis", MODE_PRIVATE) }
@@ -73,7 +78,7 @@ class MainActivity : Activity() {
         }
         scroll = ScrollView(this).apply { addView(log) }
         talk = Button(this).apply {
-            text = "Konuş"
+            text = "Başlat"
             textSize = 20f
             setOnClickListener { if (active) stopTalking("Hazır") else startTalking() }
         }
@@ -118,6 +123,7 @@ class MainActivity : Activity() {
             !ttsReady -> status.text = "Ses motoru hazır değil, tekrar deneyin"
             else -> {
                 active = true
+                awake = false
                 talk.text = "Durdur"
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 listen()
@@ -134,7 +140,7 @@ class MainActivity : Activity() {
     private fun listen() {
         session++
         val current = session
-        status.text = "Dinliyorum..."
+        status.text = if (awake) "Dinliyorum..." else "\"Hey Jarvis\" deyin"
         recognizer?.destroy()
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
             setRecognitionListener(object : RecognitionListener {
@@ -143,10 +149,16 @@ class MainActivity : Activity() {
                     val heard = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull()
-                    if (heard.isNullOrBlank()) stopTalking("Duyamadım") else think(heard)
+                    if (heard.isNullOrBlank()) retry(current) else handle(heard)
                 }
                 override fun onError(error: Int) {
-                    if (current == session) stopTalking("Duyamadım (hata $error), tekrar dokunun")
+                    if (current != session) return
+                    when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> retry(current)
+                        else -> stopTalking("Dinleme hatası $error, tekrar dokunun")
+                    }
                 }
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
@@ -162,6 +174,22 @@ class MainActivity : Activity() {
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
             )
         }
+    }
+
+    /** Sessizlikte uyku moduna dönüp yeniden dinler. */
+    private fun retry(current: Int) {
+        awake = false
+        handler.postDelayed({ if (active && current == session) listen() }, 500)
+    }
+
+    private fun handle(heard: String) {
+        if (awake) return think(heard)
+        val match = wakeWord.find(heard) ?: return retry(session)
+        awake = true
+        val command = heard.substring(match.range.last + 1).trim(' ', ',', '.', '!', '?')
+        if (command.isNotEmpty()) return think(command)
+        status.text = "Efendim?"
+        tts.speak("Efendim?", TextToSpeech.QUEUE_FLUSH, null, session.toString())
     }
 
     private fun think(heard: String) {
@@ -199,7 +227,7 @@ class MainActivity : Activity() {
         recognizer?.destroy()
         recognizer = null
         tts.stop()
-        talk.text = "Konuş"
+        talk.text = "Başlat"
         status.text = message
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
